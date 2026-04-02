@@ -39,7 +39,7 @@ SAMPLE_RATE = 16000
 
 # --- Load models at startup ---
 logger.info("Loading Whisper model...")
-whisper_model = WhisperModel("distil-medium.en", device="cuda", compute_type="float16")
+whisper_model = WhisperModel("distil-medium.en", device="cpu", compute_type="int8")
 logger.info("Whisper ready")
 
 logger.info("Loading Piper TTS model...")

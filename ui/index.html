@@ -95,6 +95,47 @@
 
     #status.connected { color: #4a9; }
     #status.error { color: #c44; }
+
+    #volume-control {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      max-width: 240px;
+    }
+
+    #volume-control label {
+      font-size: 18px;
+      color: #666;
+    }
+
+    #volume-slider {
+      flex: 1;
+      -webkit-appearance: none;
+      appearance: none;
+      height: 4px;
+      background: #333;
+      border-radius: 2px;
+      outline: none;
+    }
+
+    #volume-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #888;
+      cursor: pointer;
+    }
+
+    #volume-slider::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #888;
+      border: none;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
@@ -102,6 +143,11 @@
   <div id="controls">
     <canvas id="visualizer"></canvas>
     <button id="mic-btn">&#x1F399;</button>
+    <div id="volume-control">
+      <label>&#x1F509;</label>
+      <input type="range" id="volume-slider" min="0" max="100" value="80">
+      <label>&#x1F50A;</label>
+    </div>
     <div id="status">Connecting...</div>
   </div>
 
@@ -123,6 +169,8 @@
     let playbackQueue = [];
     let isPlaying = false;
     let analyser = null;
+    let gainNode = null;
+    const volumeSlider = document.getElementById("volume-slider");
 
     function setStatus(text, cls) {
       statusEl.textContent = text;
@@ -203,6 +251,11 @@
     // --- Playback ---
     async function playAudio() {
       if (!audioCtx) audioCtx = new AudioContext({ sampleRate: SAMPLE_RATE });
+      if (!gainNode) {
+        gainNode = audioCtx.createGain();
+        gainNode.gain.value = volumeSlider.value / 100;
+        gainNode.connect(audioCtx.destination);
+      }
       isPlaying = true;
 
       while (playbackQueue.length > 0) {
@@ -211,7 +264,7 @@
           const buf = await audioCtx.decodeAudioData(raw.slice(0));
           const source = audioCtx.createBufferSource();
           source.buffer = buf;
-          source.connect(audioCtx.destination);
+          source.connect(gainNode);
           source.start();
           await new Promise((r) => (source.onended = r));
         } catch (err) {
@@ -220,6 +273,10 @@
       }
       isPlaying = false;
     }
+
+    volumeSlider.addEventListener("input", () => {
+      if (gainNode) gainNode.gain.value = volumeSlider.value / 100;
+    });
 
     // --- Mic ---
     async function startMic() {

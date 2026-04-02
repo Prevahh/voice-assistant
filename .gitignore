@@ -3,3 +3,7 @@ models/
 ui/node_modules/
 __pycache__/
 *.pyc
+voice-ui-kit/
+swift/node_modules/
+swift/.next/
+*.log
