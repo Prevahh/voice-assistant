@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Local STT + TTS HTTP service for the Swift frontend."""
+"""Local STT + TTS + Vision HTTP service for the Swift frontend."""
 
+import base64
 import io
 import struct
+import subprocess
+import tempfile
 import sys
 import wave
 from pathlib import Path
@@ -101,6 +104,32 @@ async def tts(request: dict):
     return Response(content=pcm_float32, media_type="application/octet-stream")
 
 
+@app.post("/screenshot")
+async def screenshot():
+    from PIL import Image as PILImage
+
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=True) as f:
+        result = subprocess.run(["grim", f.name], capture_output=True)
+        if result.returncode != 0:
+            return JSONResponse({"error": "Screenshot failed"}, status_code=500)
+
+        img = PILImage.open(f.name)
+
+    # Downscale to max 1280px wide for faster vision processing
+    max_width = 1280
+    if img.width > max_width:
+        ratio = max_width / img.width
+        img = img.resize((max_width, int(img.height * ratio)), PILImage.LANCZOS)
+
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=80)
+    img_bytes = buf.getvalue()
+
+    b64 = base64.b64encode(img_bytes).decode("utf-8")
+    logger.info(f"Screenshot: {img.width}x{img.height}, {len(img_bytes)} bytes")
+    return JSONResponse({"image": b64})
+
+
 if __name__ == "__main__":
-    logger.info("Starting STT+TTS service on 127.0.0.1:8769")
+    logger.info("Starting STT+TTS+Vision service on 127.0.0.1:8769")
     uvicorn.run(app, host="127.0.0.1", port=8769)

@@ -7,8 +7,7 @@ import { Analytics } from "@vercel/analytics/react";
 
 export const metadata: Metadata = {
 	title: "Swift",
-	description:
-		"A fast, open-source voice assistant powered by Groq, Cartesia, and Vercel.",
+	description: "Swift — local voice assistant",
 };
 
 const geist = Geist({
@@ -27,7 +26,7 @@ export default function RootLayout({
 	children: React.ReactNode;
 }>) {
 	return (
-		<html lang="en">
+		<html lang="en" className="dark">
 			<body
 				className={clsx(
 					geist.variable,
@@ -39,7 +38,7 @@ export default function RootLayout({
 					{children}
 				</main>
 
-				<Toaster richColors theme="system" />
+				<Toaster richColors theme="dark" />
 				<Analytics />
 			</body>
 		</html>
