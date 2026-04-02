@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Voice Assistant</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      background: #0a0a0a;
+      color: #e0e0e0;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    #transcript {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .msg {
+      max-width: 85%;
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 14px;
+      line-height: 1.5;
+      animation: fadeIn 0.2s ease;
+    }
+
+    .msg.user {
+      align-self: flex-end;
+      background: #1a3a5c;
+      color: #c8ddf0;
+      border-bottom-right-radius: 4px;
+    }
+
+    .msg.bot {
+      align-self: flex-start;
+      background: #1a1a2e;
+      color: #d0d0e0;
+      border-bottom-left-radius: 4px;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    #controls {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      border-top: 1px solid #1a1a1a;
+    }
+
+    #visualizer {
+      width: 100%;
+      height: 48px;
+    }
+
+    #mic-btn {
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      border: 2px solid #333;
+      background: #151515;
+      color: #888;
+      font-size: 28px;
+      cursor: pointer;
+      transition: all 0.2s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #mic-btn:hover { border-color: #555; color: #aaa; }
+    #mic-btn.active { border-color: #e04040; color: #e04040; background: #1a0a0a; }
+    #mic-btn.active:hover { border-color: #ff5050; color: #ff5050; }
+
+    #status {
+      font-size: 12px;
+      color: #555;
+      text-align: center;
+    }
+
+    #status.connected { color: #4a9; }
+    #status.error { color: #c44; }
+  </style>
+</head>
+<body>
+  <div id="transcript"></div>
+  <div id="controls">
+    <canvas id="visualizer"></canvas>
+    <button id="mic-btn">&#x1F399;</button>
+    <div id="status">Connecting...</div>
+  </div>
+
+  <script>
+    const WS_URL = "ws://127.0.0.1:8765/ws";
+    const SAMPLE_RATE = 16000;
+
+    const transcript = document.getElementById("transcript");
+    const micBtn = document.getElementById("mic-btn");
+    const statusEl = document.getElementById("status");
+    const canvas = document.getElementById("visualizer");
+    const ctx = canvas.getContext("2d");
+
+    let ws = null;
+    let audioCtx = null;
+    let micStream = null;
+    let scriptNode = null;
+    let isListening = false;
+    let playbackQueue = [];
+    let isPlaying = false;
+    let analyser = null;
+
+    function setStatus(text, cls) {
+      statusEl.textContent = text;
+      statusEl.className = cls || "";
+    }
+
+    function addMessage(text, role) {
+      const div = document.createElement("div");
+      div.className = `msg ${role}`;
+      div.textContent = text;
+      transcript.appendChild(div);
+      transcript.scrollTop = transcript.scrollHeight;
+    }
+
+    // --- Audio Visualizer ---
+    function drawVisualizer() {
+      requestAnimationFrame(drawVisualizer);
+      canvas.width = canvas.offsetWidth;
+      canvas.height = canvas.offsetHeight;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (!analyser) return;
+
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      analyser.getByteFrequencyData(data);
+
+      const barCount = 48;
+      const step = Math.floor(data.length / barCount);
+      const barW = canvas.width / barCount - 2;
+
+      for (let i = 0; i < barCount; i++) {
+        const val = data[i * step] / 255;
+        const h = val * canvas.height * 0.9;
+        const x = i * (barW + 2);
+        const y = (canvas.height - h) / 2;
+        ctx.fillStyle = isListening ? `rgba(224, 64, 64, ${0.4 + val * 0.6})` : `rgba(100, 100, 120, ${0.3 + val * 0.5})`;
+        ctx.fillRect(x, y, barW, h || 1);
+      }
+    }
+    drawVisualizer();
+
+    // --- WebSocket (raw audio) ---
+    function connect() {
+      ws = new WebSocket(WS_URL);
+      ws.binaryType = "arraybuffer";
+
+      ws.onopen = () => {
+        setStatus("Connected — tap mic to talk", "connected");
+      };
+
+      ws.onmessage = (e) => {
+        if (typeof e.data === "string") {
+          try {
+            const msg = JSON.parse(e.data);
+            if (msg.type === "transcript" && msg.role === "user") {
+              addMessage(msg.text, "user");
+            } else if (msg.type === "transcript" && msg.role === "assistant") {
+              addMessage(msg.text, "bot");
+            }
+          } catch {}
+        } else {
+          // Binary audio data — queue for playback
+          playbackQueue.push(e.data);
+          if (!isPlaying) playAudio();
+        }
+      };
+
+      ws.onclose = () => {
+        setStatus("Disconnected — reconnecting...", "error");
+        setTimeout(connect, 2000);
+      };
+
+      ws.onerror = () => {
+        setStatus("Connection error", "error");
+      };
+    }
+
+    // --- Playback ---
+    async function playAudio() {
+      if (!audioCtx) audioCtx = new AudioContext({ sampleRate: SAMPLE_RATE });
+      isPlaying = true;
+
+      while (playbackQueue.length > 0) {
+        const raw = playbackQueue.shift();
+        try {
+          const buf = await audioCtx.decodeAudioData(raw.slice(0));
+          const source = audioCtx.createBufferSource();
+          source.buffer = buf;
+          source.connect(audioCtx.destination);
+          source.start();
+          await new Promise((r) => (source.onended = r));
+        } catch (err) {
+          console.warn("Audio decode error:", err);
+        }
+      }
+      isPlaying = false;
+    }
+
+    // --- Mic ---
+    async function startMic() {
+      if (!audioCtx) audioCtx = new AudioContext({ sampleRate: SAMPLE_RATE });
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { sampleRate: SAMPLE_RATE, channelCount: 1, echoCancellation: true },
+      });
+
+      const source = audioCtx.createMediaStreamSource(micStream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+
+      // Use ScriptProcessorNode for raw PCM (AudioWorklet would be better but more setup)
+      scriptNode = audioCtx.createScriptProcessor(4096, 1, 1);
+      source.connect(scriptNode);
+      scriptNode.connect(audioCtx.destination);
+
+      scriptNode.onaudioprocess = (e) => {
+        if (!isListening || !ws || ws.readyState !== WebSocket.OPEN) return;
+        const float32 = e.inputBuffer.getChannelData(0);
+        const int16 = new Int16Array(float32.length);
+        for (let i = 0; i < float32.length; i++) {
+          int16[i] = Math.max(-32768, Math.min(32767, float32[i] * 32768));
+        }
+        ws.send(int16.buffer);
+      };
+
+      isListening = true;
+      micBtn.classList.add("active");
+      setStatus("Listening...", "connected");
+    }
+
+    function stopMic() {
+      isListening = false;
+      micBtn.classList.remove("active");
+      if (scriptNode) {
+        scriptNode.disconnect();
+        scriptNode = null;
+      }
+      if (micStream) {
+        micStream.getTracks().forEach((t) => t.stop());
+        micStream = null;
+      }
+      analyser = null;
+      setStatus("Connected — tap mic to talk", "connected");
+    }
+
+    micBtn.addEventListener("click", () => {
+      if (isListening) {
+        stopMic();
+      } else {
+        startMic();
+      }
+    });
+
+    // Start
+    connect();
+  </script>
+</body>
+</html>
