@@ -3,7 +3,7 @@ import { zfd } from "zod-form-data";
 
 const OLLAMA_URL = process.env.OLLAMA_URL || "http://localhost:11434";
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen2.5:14b-instruct";
-const VISION_MODELS = (process.env.VISION_MODELS || "moondream,qwen2.5vl:7b,gemma3:4b").split(",");
+const VISION_MODELS = (process.env.VISION_MODELS || "gemma3:4b,moondream,qwen2.5vl:7b").split(",");
 const SERVICES_URL = process.env.SERVICES_URL || "http://localhost:8769";
 const LLM_TIMEOUT = 120_000; // 2 min per model attempt
 
